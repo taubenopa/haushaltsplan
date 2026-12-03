@@ -1,0 +1,19 @@
+# Kostenlose Supabase-Projekte können nach einer Woche ohne Nutzung pausieren.
+# Dieser Job fragt alle 3 Tage kurz beim Server an, damit das nicht passiert.
+name: Supabase wach halten
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Supabase anpingen
+        run: |
+          URL=$(grep -oE 'supabaseUrl:\s*"[^"]+"' config.js | sed -E 's/.*"([^"]+)"/\1/')
+          KEY=$(grep -oE 'supabaseKey:\s*"[^"]+"' config.js | sed -E 's/.*"([^"]+)"/\1/')
+          case "$URL" in *DEIN-PROJEKT*) echo "config.js ist noch nicht ausgefüllt – übersprungen"; exit 0;; esac
+          curl -sS -o /dev/null -w "HTTP %{http_code}\n" "$URL/auth/v1/settings" -H "apikey: $KEY"
+          curl -sS -o /dev/null -w "HTTP %{http_code}\n" "$URL/rest/v1/plans?select=user_id&limit=1" -H "apikey: $KEY"
