@@ -102,6 +102,21 @@ table{width:100%;border-collapse:collapse}th,td{padding:.6rem .5rem;border-botto
 .meter{height:22px;border-radius:6px;background:color-mix(in srgb,var(--in) 22%,transparent);overflow:hidden;display:flex}
 .meter i{display:block;height:100%;background:var(--out);border-radius:6px 0 0 6px;transition:width .5s ease}
 .meterbox p{margin:.5rem 0 0;font-size:.95rem}
+.open{border:2px solid var(--line);border-radius:var(--r);padding:clamp(16px,2.5vw,26px);display:grid;gap:1rem;background:var(--card)}
+.open[hidden]{display:none}
+.ohead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:1rem 2rem;align-items:center}
+.ohead .lbl{display:block;font-size:.95rem;color:var(--mut);font-weight:500}
+.ohead strong{display:block;font-family:var(--fh),sans-serif;font-size:clamp(2rem,5vw,2.9rem);line-height:1.05;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ohead small{display:block;color:var(--mut);font-size:.9rem}
+.oside p{margin:.45rem 0 0;font-size:.95rem}
+.oside .meter{background:color-mix(in srgb,var(--out) 25%,transparent)}
+.olist{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:.5rem}
+.olist li{display:flex;align-items:center;gap:.7rem;padding:.55rem .75rem;border-radius:var(--rb);background:var(--zone);min-height:52px}
+.olist li .on{flex:1;min-width:0}.olist li .on b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.olist li .on span{font-size:.82rem;color:var(--mut)}.olist li.late .on span{color:var(--neg);font-weight:600}
+.olist li .oa{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.olist .omore{background:transparent;color:var(--mut);justify-content:center}
+@media(max-width:820px){.ohead{grid-template-columns:1fr}}
 .adds{display:flex;gap:.75rem;flex-wrap:wrap}
 .adds .btn{font-size:1.05rem;min-height:56px;padding:.6rem 1.4rem}
 .btn.add-out{background:var(--out);border-color:var(--out);color:var(--outInk)}
@@ -167,6 +182,13 @@ td .nm{font-weight:600}td .nt{display:block;font-size:.82rem;color:var(--mut)}
         <div><span class="lbl"><i class="sw out"></i>Ausgaben</span><b id="kOut">–</b><small id="kOutD"></small></div>
       </div>
       <div class="meterbox"><div class="meter" id="meter" role="img" aria-label="Anteil der Ausgaben an den Einnahmen"><i style="width:0"></i></div><p id="meterTxt" class="mut"></p></div>
+    </div>
+    <div class="open" id="openBox">
+      <div class="ohead">
+        <div><span class="lbl">Noch zu zahlen</span><strong id="oSum">–</strong><small id="oSub"></small></div>
+        <div class="oside"><div class="meter" role="img" aria-label="Anteil bereits bezahlt"><i id="oBar" style="width:0;background:var(--pos)"></i></div><p id="oTxt" class="mut"></p></div>
+      </div>
+      <ul class="olist" id="oList"></ul>
     </div>
     <div class="adds">
       <button class="btn add-out" data-add="aus">+ Ausgabe eintragen</button>
@@ -263,6 +285,9 @@ td .nm{font-weight:600}td .nt{display:block;font-size:.82rem;color:var(--mut)}
     <h3 class="sec">Design</h3>
     <p class="mut" style="margin:-.25rem 0 1rem">Antippen zum Umstellen. Das Design wird mit dem Konto gespeichert und gilt auf jedem Gerät.</p>
     <div class="dgrid" id="dgrid"></div>
+    <h3 class="sec" style="margin-top:2.5rem">Anzeige</h3>
+    <label class="opt" style="font-size:1.05rem;min-height:44px"><input type="checkbox" id="optOpen"> „Noch zu zahlen“ im Monat anzeigen</label>
+    <p class="mut" style="margin:.25rem 0 0;font-size:.9rem">Zeigt, welche Ausgaben im Monat noch nicht abgehakt sind und wie viel davon schon fällig ist.</p>
     <h3 class="sec" style="margin-top:2.5rem">Daten &amp; Excel</h3>
     <div class="cards">
       <div class="cardx"><h3>Excel-Tabelle einlesen</h3>
@@ -426,6 +451,7 @@ function renderMonth(){
   const share=ein>0?aus/ein:(aus>0?1:0);
   $('#meter i').style.width=Math.min(100,share*100).toFixed(1)+'%';
   $('#meterTxt').textContent=ein>0?(aus>ein?`Die Ausgaben sind ${eur.format(aus-ein)} höher als die Einnahmen.`:`${Math.round(share*100)} % der Einnahmen sind verplant – ${Math.round((1-share)*100)} % bleiben übrig.`):(aus>0?'Noch keine Einnahmen in diesem Monat eingetragen.':'Für diesen Monat ist noch nichts eingetragen.');
+  renderOpen(L);
   // Tabelle
   const q=$('#mQ').value.trim().toLowerCase();
   const rows=L.filter(it=>!q||(it.name+' '+it.kat+' '+(it.notiz||'')).toLowerCase().includes(q))
@@ -444,6 +470,25 @@ function renderMonth(){
   const cs=Object.entries(g).sort((a,b)=>b[1]-a[1]),mx=cs[0]?cs[0][1]:1;
   $('#cats').innerHTML=cs.length?cs.map(([c,v])=>`<div class="catrow"><div class="t"><span>${esc(c)}</span><span class="num">${esc(eur.format(v))} <span class="mut">· ${Math.round(v/aus*100)} %</span></span></div><div class="bar" style="width:${(v/mx*100).toFixed(1)}%"></div></div>`).join('')
     :'<div class="empty">Keine Ausgaben in diesem Monat.</div>';
+}
+
+/* ---------- Noch zu zahlen ---------- */
+const dueDay=it=>+String(it.datum||'').slice(8,10)||1;
+function renderOpen(L){
+  const box=$('#openBox');box.hidden=S.showOpen===false;if(box.hidden)return;
+  const exp=L.filter(it=>it.typ==='aus'),open=exp.filter(it=>!S.done[dkey(it.id,Y,M)]).sort((a,b)=>dueDay(a)-dueDay(b)||b.betrag-a.betrag);
+  const total=sum(exp,'aus'),rest=sum(open,'aus'),paid=total-rest;
+  const incOpen=L.filter(it=>it.typ==='ein'&&!S.done[dkey(it.id,Y,M)]),incRest=sum(incOpen,'ein');
+  const isNow=Y===now.getFullYear()&&M===now.getMonth(),past=Y<now.getFullYear()||(Y===now.getFullYear()&&M<now.getMonth()),td=now.getDate();
+  const late=open.filter(it=>past||(isNow&&dueDay(it)<td)),lateSum=sum(late,'aus');
+  $('#oSum').textContent=eur.format(rest);
+  $('#oSub').textContent=!exp.length?'Keine Ausgaben in diesem Monat':!open.length?'Alles bezahlt':`${open.length} von ${exp.length} Ausgaben noch offen`+(lateSum?` · davon ${eur.format(lateSum)} schon fällig`:'');
+  $('#oBar').style.width=(total?paid/total*100:0).toFixed(1)+'%';
+  $('#oTxt').textContent=(total?`${eur.format(paid)} von ${eur.format(total)} bezahlt.`:'')+(incRest?` Noch erwartet an Einnahmen: ${eur.format(incRest)}.`:'');
+  const max=8,show=open.slice(0,max);
+  $('#oList').innerHTML=show.map(it=>{const lt=late.includes(it);return `<li class="${lt?'late':''}"><input type="checkbox" class="chk" data-done="${esc(it.id)}" aria-label="${esc(it.name)} bezahlt">
+    <span class="on"><b>${esc(it.name)}</b><span>${lt?'fällig seit ':'fällig am '}${dueDay(it)}. ${MS[M]}</span></span><span class="oa">${esc(eur.format(it.betrag))}</span></li>`}).join('')+
+    (open.length>max?`<li class="omore">+ ${open.length-max} weitere in der Liste unten</li>`:'');
 }
 
 /* ---------- Jahr ---------- */
@@ -550,9 +595,11 @@ function renderAll(){
   $('#katList').innerHTML=[...new Set(S.items.map(i=>i.kat).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de')).map(k=>`<option value="${esc(k)}">`).join('');
   const ys=new Set([now.getFullYear()]);S.items.forEach(i=>{const y=+String(i.datum).slice(0,4);if(y)ys.add(y)});
   const es=$('#expYear'),cur=+es.value||YY;es.innerHTML=[...ys].sort().map(y=>`<option${y===cur?' selected':''}>${y}</option>`).join('');
+  $('#optOpen').checked=S.showOpen!==false;
   renderMonth();if(!$('#v-jahr').hidden)renderYear();renderPosten();
 }
 function commit(){save();renderAll()}
+$('#optOpen').onchange=e=>{S.showOpen=e.target.checked;commit();toast(e.target.checked?'„Noch zu zahlen“ wird angezeigt':'„Noch zu zahlen“ ausgeblendet')};
 
 /* ---------- Navigation ---------- */
 const VIEWS=['monat','jahr','posten','daten'];
