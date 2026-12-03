@@ -1,6 +1,6 @@
 # Haushaltsplan
 
-Ein Haushaltsplan im Browser, als Ersatz für die Excel-Tabelle: Einnahmen und Ausgaben, regelmäßige Kosten (monatlich, vierteljährlich, halbjährlich, jährlich), Monatsübersicht mit „Übrig“-Anzeige, Jahresdiagramm, Jahrestabelle wie in Excel, Excel-Import/-Export und Sicherungsdatei.
+Ein Haushaltsplan im Browser, als Ersatz für die Excel-Tabelle: Einnahmen und Ausgaben, regelmäßige Kosten (monatlich, vierteljährlich, halbjährlich, jährlich), Monatsübersicht mit „Übrig“-Anzeige, Jahresdiagramm, Jahrestabelle wie in Excel, Excel-Import/-Export, Sicherungsdatei und 10 Designs zum Umschalten (Einstellungen → Design).
 
 - **Hosting:** GitHub Pages
 - **Login & Daten:** Firebase (Authentication + Cloud Firestore, kostenloser Spark-Tarif). Jeder kann sich selbst ein Konto erstellen und sieht nur seine eigenen Daten.
@@ -37,4 +37,4 @@ Danach läuft die Seite unter `https://taubenopa.github.io/haushaltsplan/`.
 - „Passwort vergessen“ schickt eine E-Mail von Firebase. Den Text der E-Mail kann man unter **Authentication → Vorlagen** auf Deutsch stellen.
 - Ohne ausgefüllte `config.js` läuft die App im Testmodus: Die Daten bleiben nur im Browser.
 - Selbst registrieren abschalten: in `config.js` `allowSignup: false` setzen. Wirklich gesperrt ist es erst mit **Authentication → Einstellungen → Benutzeraktionen → Registrierung deaktivieren**.
-- Daten aus der alten Offline-Datei übernehmen: dort unter „Daten & Excel“ **Sicherung speichern**, hier nach dem Anmelden **Sicherung laden**.
+- Daten aus der alten Offline-Datei übernehmen: dort unter „Einstellungen“ bzw. „Daten & Excel“ **Sicherung speichern**, hier nach dem Anmelden **Sicherung laden**.
