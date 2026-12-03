@@ -2,45 +2,39 @@
 
 Ein Haushaltsplan im Browser, als Ersatz für die Excel-Tabelle: Einnahmen und Ausgaben, regelmäßige Kosten (monatlich, vierteljährlich, halbjährlich, jährlich), Monatsübersicht mit „Übrig“-Anzeige, Jahresdiagramm, Jahrestabelle wie in Excel, Excel-Import/-Export und Sicherungsdatei.
 
-- **Hosting:** GitHub Pages (statische Seite)
-- **Login & Daten:** [Supabase](https://supabase.com) (kostenlos). Jede Person sieht nur ihre eigenen Daten (Row Level Security).
+- **Hosting:** GitHub Pages
+- **Login & Daten:** Firebase (Authentication + Cloud Firestore, kostenloser Spark-Tarif). Jeder kann sich selbst ein Konto erstellen und sieht nur seine eigenen Daten.
 
 ## Dateien
 
 | Datei | Wofür |
 |---|---|
 | `index.html` | die komplette App |
-| `config.js` | Supabase-Adresse und öffentlicher Schlüssel |
-| `supabase-setup.sql` | legt die Tabelle und die Zugriffsregeln an |
-| `.github/workflows/wachhalten.yml` | pingt Supabase alle 3 Tage, damit das kostenlose Projekt nicht pausiert |
+| `config.js` | Firebase-Konfiguration (öffentlich, kein Geheimnis) |
+| `firestore.rules` | Sicherheitsregeln: jeder liest und schreibt nur sein eigenes Dokument |
 
 ## Einrichtung (ca. 10 Minuten)
 
-### 1. Supabase-Projekt anlegen
-1. Auf supabase.com anmelden → **New project**. Als Region **Frankfurt (eu-central-1)** wählen.
-2. Links **SQL Editor** öffnen, den Inhalt von `supabase-setup.sql` einfügen und auf **Run** klicken.
+### 1. Firebase-Projekt anlegen
+1. console.firebase.google.com öffnen → **Projekt hinzufügen**. Google Analytics wird nicht gebraucht.
+2. Links **Build → Authentication → Jetzt starten → Sign-in method → E-Mail/Passwort** aktivieren und speichern.
+3. Unter **Authentication → Einstellungen → Autorisierte Domains** die Domain `taubenopa.github.io` hinzufügen.
+4. Links **Build → Firestore Database → Datenbank erstellen**. Als Standort **europe-west3 (Frankfurt)** wählen und mit **Produktionsmodus** starten.
+5. In Firestore den Tab **Regeln** öffnen, den Inhalt von `firestore.rules` einfügen und auf **Veröffentlichen** klicken.
 
-### 2. Konto für Papa anlegen
-1. **Authentication → Users → Add user → Create new user**.
-2. E-Mail und Passwort eintragen und **Auto Confirm User** anhaken.
-3. Damit sich niemand Fremdes registriert: unter **Authentication → Sign In / Providers** die Option **Allow new users to sign up** ausschalten.
+### 2. Web-App registrieren und `config.js` ausfüllen
+1. **Projektübersicht → Zahnrad → Projekteinstellungen → Allgemein → Meine Apps → Web (`</>`)**, einen Namen eingeben (Hosting nicht anhaken).
+2. Die angezeigten Werte (`apiKey`, `authDomain`, `projectId`, …) in `config.js` übernehmen.
 
-### 3. Schlüssel in `config.js` eintragen
-Unter **Project Settings → API Keys** (bzw. **Data API**) stehen:
-- die **Project URL** → bei `supabaseUrl`
-- der **publishable key** (oder bei älteren Projekten der **anon public** key) → bei `supabaseKey`
+Die Werte sind öffentlich: Firebase-Web-Konfigurationen stehen immer im Seitenquelltext. Geschützt werden die Daten durch `firestore.rules`.
 
-Diese beiden Werte dürfen öffentlich im Repo stehen. **Niemals** den `secret`- oder `service_role`-Key eintragen.
-
-### 4. GitHub Pages einschalten
-Im Repo: **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `(root)`**.
-Nach ca. 1 Minute läuft die Seite unter `https://<github-name>.github.io/<repo-name>/`.
-
-### 5. Adresse in Supabase eintragen (für „Passwort vergessen“)
-**Authentication → URL Configuration → Site URL** auf die GitHub-Pages-Adresse setzen und dieselbe Adresse auch unter **Redirect URLs** eintragen.
+### 3. GitHub Pages
+Im Repo: **Settings → Pages → Deploy from a branch → `main` / `(root)`**.
+Danach läuft die Seite unter `https://taubenopa.github.io/haushaltsplan/`.
 
 ## Gut zu wissen
-- Die App speichert nach jeder Änderung automatisch online. Oben steht „Gespeichert“ bzw. ein gelber Hinweis, wenn keine Verbindung besteht. Dann wird gespeichert, sobald das Internet wieder da ist.
-- Ohne ausgefüllte `config.js` läuft die App im Testmodus: Die Daten bleiben dann nur im Browser.
-- Daten aus der alten Offline-Datei übernehmen: dort unter „Daten & Excel“ **Sicherung speichern**, dann hier nach dem Anmelden **Sicherung laden**.
-- Kostenlose Supabase-Projekte können nach längerer Zeit ohne Nutzung pausieren. Der GitHub-Workflow `wachhalten.yml` verhindert das. Falls es trotzdem passiert: im Supabase-Dashboard auf **Restore** klicken.
+- Nach jeder Änderung wird automatisch online gespeichert. Oben steht „Gespeichert“ oder ein gelber Hinweis, wenn keine Verbindung besteht. Gespeichert wird dann, sobald das Internet wieder da ist.
+- „Passwort vergessen“ schickt eine E-Mail von Firebase. Den Text der E-Mail kann man unter **Authentication → Vorlagen** auf Deutsch stellen.
+- Ohne ausgefüllte `config.js` läuft die App im Testmodus: Die Daten bleiben nur im Browser.
+- Selbst registrieren abschalten: in `config.js` `allowSignup: false` setzen. Wirklich gesperrt ist es erst mit **Authentication → Einstellungen → Benutzeraktionen → Registrierung deaktivieren**.
+- Daten aus der alten Offline-Datei übernehmen: dort unter „Daten & Excel“ **Sicherung speichern**, hier nach dem Anmelden **Sicherung laden**.

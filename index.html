@@ -116,6 +116,7 @@ td .nm{font-weight:600}td .nt{display:block;font-size:.82rem;color:var(--mut)}
 .linkb{background:none;border:0;color:var(--cob);text-decoration:underline;min-height:44px;padding:0;justify-self:start}
 .ok{color:var(--pos);font-weight:600;margin:0}
 .lcard .err:empty,.lcard .ok:empty{display:none}
+.lsep{display:grid;gap:.5rem;border-top:1px solid var(--line);padding-top:1rem;color:var(--mut)}.lsep[hidden]{display:none}
 #app[hidden],#loading[hidden]{display:none}
 #loading{padding:80px 16px;text-align:center;color:var(--mut);font-size:1.1rem}
 </style>
@@ -123,13 +124,15 @@ td .nm{font-weight:600}td .nt{display:block;font-size:.82rem;color:var(--mut)}
   <form class="lcard" id="lForm" novalidate>
     <h2 id="lT">Anmelden</h2>
     <p class="mut" id="lP">Mit E-Mail und Passwort anmelden. Danach bleibt man auf diesem Gerät angemeldet.</p>
-    <div class="f" id="lMailBox"><label for="lMail">E-Mail</label><input id="lMail" type="email" autocomplete="username" inputmode="email"></div>
+    <div class="f"><label for="lMail">E-Mail</label><input id="lMail" type="email" autocomplete="username" inputmode="email"></div>
     <div class="f" id="lPwBox"><label for="lPw">Passwort</label><input id="lPw" type="password" autocomplete="current-password"></div>
+    <div class="f" id="lPw2Box" hidden><label for="lPw2">Passwort wiederholen</label><input id="lPw2" type="password" autocomplete="new-password"></div>
     <label class="opt" id="lShowBox"><input type="checkbox" id="lShow"> Passwort anzeigen</label>
     <p class="err" id="lErr"></p><p class="ok" id="lOk"></p>
     <button class="btn pri" id="lBtn" type="submit">Anmelden</button>
     <button type="button" class="linkb" id="lForgot">Passwort vergessen?</button>
-    <button type="button" class="linkb" id="lSignup" hidden>Neues Konto erstellen</button>
+    <div class="lsep" id="lSignup" hidden><span>Noch kein Konto?</span><button type="button" class="btn" id="lSignupB">Neues Konto erstellen</button></div>
+    <button type="button" class="linkb" id="lBack" hidden>Zurück zur Anmeldung</button>
   </form>
 </section>
 <div id="loading" hidden>Daten werden geladen …</div>
@@ -292,7 +295,9 @@ dialog::backdrop{background:rgba(10,13,24,.55)}
 <div id="toast" role="status"><span id="toastT"></span><button id="toastB" hidden>Rückgängig</button></div>
 
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.1/dist/umd/supabase.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js"></script>
 <script>
 {
 const KEY='haushaltsplan.v1',ZKEY='haushaltsplan.zoom';
@@ -327,36 +332,40 @@ function sample(){
     r('aus','Weihnachtsgeschenke','Freizeit',300,'einmalig',d(12,10))]};
 }
 const empty=()=>({v:1,sample:false,done:{},items:[]});
-/* ---------- Login & Speicherung (Supabase) ---------- */
-const CFG=window.HP_CONFIG||{};
-const configured=!!(CFG.supabaseUrl&&CFG.supabaseKey&&!/DEIN|xxxx/i.test(CFG.supabaseUrl+CFG.supabaseKey));
-const sb=configured&&window.supabase?window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
+/* ---------- Login & Speicherung (Firebase) ---------- */
+const CFG=window.HP_CONFIG||{},FB=CFG.firebase||{};
+const configured=!!(FB.apiKey&&FB.projectId&&!/DEIN/i.test(FB.apiKey+FB.projectId));
+let auth=null,db=null;
+if(configured&&window.firebase){try{firebase.initializeApp(FB);auth=firebase.auth();db=firebase.firestore();auth.languageCode='de'}catch(e){console.error(e)}}
+const signupOn=CFG.allowSignup!==false;
 let S=empty(),user=null,dirty=false,pushT=null,pushing=false;
-const cacheKey=()=>KEY+(user?':'+user.id:'');
+const cacheKey=()=>KEY+(user?':'+user.uid:'');
 function readCache(){try{const d=JSON.parse(localStorage.getItem(cacheKey())||'null');return d&&Array.isArray(d.items)?d:null}catch(e){return null}}
 function warn(t){const w=$('#warn');w.textContent=t||'';w.style.display=t?'block':'none'}
 function setSync(st){const el=$('#sync');if(!el)return;el.className='sync'+(st==='err'?' bad':'');
   el.textContent=st==='ok'?'Gespeichert':st==='busy'?'Speichert …':st==='err'?'Nicht gespeichert – keine Verbindung':''}
+const docRef=()=>db.collection('plans').doc(user.uid);
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms))]);
 function save(){
   try{localStorage.setItem(cacheKey(),JSON.stringify(S))}catch(e){}
-  if(!sb||!user)return;dirty=true;setSync('busy');clearTimeout(pushT);pushT=setTimeout(push,600);
+  if(!db||!user)return;dirty=true;setSync('busy');clearTimeout(pushT);pushT=setTimeout(push,600);
 }
 async function push(){
-  if(!sb||!user||pushing){if(pushing){clearTimeout(pushT);pushT=setTimeout(push,400)}return}
+  if(!db||!user)return;if(pushing){clearTimeout(pushT);pushT=setTimeout(push,400);return}
   pushing=true;const snap=JSON.stringify(S);
-  try{const {error}=await sb.from('plans').upsert({user_id:user.id,data:JSON.parse(snap),updated_at:new Date().toISOString()});
-    if(error)throw error;if(JSON.stringify(S)===snap){dirty=false;setSync('ok')}}
+  try{await withTimeout(docRef().set({json:snap,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}),12000);
+    if(JSON.stringify(S)===snap){dirty=false;setSync('ok');warn('')}}
   catch(e){setSync('err');clearTimeout(pushT);pushT=setTimeout(push,8000)}
   finally{pushing=false}
 }
 window.addEventListener('online',()=>{if(dirty)push()});
 window.addEventListener('beforeunload',e=>{if(dirty){push();e.preventDefault();e.returnValue=''}});
 async function pull(){
-  const {data,error}=await sb.from('plans').select('data').eq('user_id',user.id).maybeSingle();
-  if(error)throw error;return data&&data.data&&Array.isArray(data.data.items)?data.data:null;
+  const snap=await withTimeout(docRef().get({source:'server'}),12000);
+  if(!snap.exists)return null;const d=JSON.parse(snap.data().json||'null');return d&&Array.isArray(d.items)?d:null;
 }
 document.addEventListener('visibilitychange',async()=>{ // anderes Gerät hat evtl. geändert
-  if(document.visibilityState!=='visible'||!sb||!user||dirty)return;
+  if(document.visibilityState!=='visible'||!db||!user||dirty)return;
   try{const d=await pull();if(d&&JSON.stringify(d)!==JSON.stringify(S)){S=d;S.done=S.done||{};try{localStorage.setItem(cacheKey(),JSON.stringify(S))}catch(e){}renderAll()}}catch(e){}
 });
 
@@ -625,71 +634,69 @@ $('#impFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(
 /* ---------- Start ---------- */
 function showApp(){$('#login').hidden=true;$('#loading').hidden=true;$('#app').hidden=false;$('#tabs').hidden=false;
   renderAll();go(location.hash.slice(1)||'monat',false)}
+let lMode='login';
 function showLogin(mode='login'){
   $('#app').hidden=true;$('#tabs').hidden=true;$('#loading').hidden=true;$('#acct').hidden=true;$('#login').hidden=false;$('#sampleBar').hidden=true;
   lMode=mode;$('#lErr').textContent='';$('#lOk').textContent='';
   const t={login:['Anmelden','Mit E-Mail und Passwort anmelden. Danach bleibt man auf diesem Gerät angemeldet.','Anmelden'],
-    signup:['Konto erstellen','E-Mail und ein Passwort mit mindestens 8 Zeichen wählen.','Konto erstellen'],
-    forgot:['Passwort vergessen','Die E-Mail eintragen. Dann kommt ein Link, mit dem man ein neues Passwort setzen kann.','Link schicken'],
-    newpw:['Neues Passwort','Bitte ein neues Passwort mit mindestens 8 Zeichen eintragen.','Passwort speichern']}[mode];
+    signup:['Konto erstellen','E-Mail-Adresse eintragen und ein Passwort mit mindestens 8 Zeichen ausdenken.','Konto erstellen'],
+    forgot:['Passwort vergessen','Die E-Mail eintragen. Dann kommt eine E-Mail mit einem Link, über den man ein neues Passwort setzen kann.','Link schicken']}[mode];
   $('#lT').textContent=t[0];$('#lP').textContent=t[1];$('#lBtn').textContent=t[2];
-  $('#lMailBox').hidden=mode==='newpw';$('#lPwBox').hidden=mode==='forgot';$('#lShowBox').hidden=mode==='forgot';
-  $('#lPw').value='';$('#lPw').autocomplete=mode==='login'?'current-password':'new-password';
-  $('#lForgot').hidden=mode!=='login';$('#lSignup').hidden=!(CFG.allowSignup&&mode==='login');
-  $('#lForgot').textContent='Passwort vergessen?';if(mode!=='login'&&mode!=='newpw'){$('#lForgot').hidden=false;$('#lForgot').textContent='Zurück zur Anmeldung'}
-  setTimeout(()=>(mode==='newpw'?$('#lPw'):$('#lMail')).focus(),30);
+  $('#lPwBox').hidden=mode==='forgot';$('#lShowBox').hidden=mode==='forgot';$('#lPw2Box').hidden=mode!=='signup';
+  $('#lPw').value='';$('#lPw2').value='';$('#lPw').autocomplete=mode==='signup'?'new-password':'current-password';
+  $('#lForgot').hidden=mode!=='login';$('#lSignup').hidden=!(signupOn&&mode==='login');$('#lBack').hidden=mode==='login';
+  setTimeout(()=>$('#lMail').focus(),30);
 }
-let lMode='login';
-$('#lShow').onchange=e=>$('#lPw').type=e.target.checked?'text':'password';
-$('#lForgot').onclick=()=>showLogin(lMode==='login'?'forgot':'login');
-$('#lSignup').onclick=()=>showLogin('signup');
-const deErr=m=>/invalid login|invalid credentials/i.test(m)?'E-Mail oder Passwort stimmt nicht.':/not confirmed/i.test(m)?'Die E-Mail-Adresse ist noch nicht bestätigt. Bitte im Postfach auf den Link klicken.':/rate|too many/i.test(m)?'Zu viele Versuche. Bitte ein paar Minuten warten.':/password.*(6|8|short|weak)/i.test(m)?'Das Passwort ist zu kurz oder zu einfach.':/fetch|network/i.test(m)?'Keine Internetverbindung.':/signups? not allowed|disabled/i.test(m)?'Neue Konten sind gesperrt.':m;
-$('#lForm').addEventListener('submit',async e=>{e.preventDefault();if(!sb)return;
+$('#lShow').onchange=e=>{const t=e.target.checked?'text':'password';$('#lPw').type=t;$('#lPw2').type=t};
+$('#lForgot').onclick=()=>showLogin('forgot');$('#lSignupB').onclick=()=>showLogin('signup');$('#lBack').onclick=()=>showLogin('login');
+const deErr=e=>{const c=String(e&&e.code||''),m=String(e&&e.message||e);
+  if(/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c))return 'E-Mail oder Passwort stimmt nicht.';
+  if(/email-already-in-use/.test(c))return 'Mit dieser E-Mail gibt es schon ein Konto. Bitte anmelden.';
+  if(/weak-password|password-does-not-meet/.test(c))return 'Das Passwort ist zu kurz oder zu einfach.';
+  if(/invalid-email/.test(c))return 'Die E-Mail-Adresse ist ungültig.';
+  if(/too-many-requests/.test(c))return 'Zu viele Versuche. Bitte ein paar Minuten warten.';
+  if(/network-request-failed/.test(c)||/timeout/.test(m))return 'Keine Internetverbindung.';
+  if(/operation-not-allowed|admin-restricted/.test(c))return 'Anmeldung mit E-Mail ist in Firebase noch nicht eingeschaltet.';
+  if(/user-disabled/.test(c))return 'Dieses Konto ist gesperrt.';
+  return m};
+$('#lForm').addEventListener('submit',async e=>{e.preventDefault();if(!auth)return;
   const mail=$('#lMail').value.trim(),pw=$('#lPw').value,btn=$('#lBtn');$('#lErr').textContent='';$('#lOk').textContent='';
-  if(lMode!=='newpw'&&!/^\S+@\S+\.\S+$/.test(mail)){$('#lErr').textContent='Bitte eine gültige E-Mail-Adresse eintragen.';return}
+  if(!/^\S+@\S+\.\S+$/.test(mail)){$('#lErr').textContent='Bitte eine gültige E-Mail-Adresse eintragen.';return}
   if(lMode!=='forgot'&&!pw){$('#lErr').textContent='Bitte das Passwort eintragen.';return}
-  if((lMode==='signup'||lMode==='newpw')&&pw.length<8){$('#lErr').textContent='Das Passwort braucht mindestens 8 Zeichen.';return}
+  if(lMode==='signup'){if(pw.length<8){$('#lErr').textContent='Das Passwort braucht mindestens 8 Zeichen.';return}
+    if(pw!==$('#lPw2').value){$('#lErr').textContent='Die beiden Passwörter sind nicht gleich.';return}}
   btn.disabled=true;const old=btn.textContent;btn.textContent='Bitte warten …';
   try{
-    if(lMode==='login'){const {data,error}=await sb.auth.signInWithPassword({email:mail,password:pw});if(error)throw error;await enter(data.user)}
-    else if(lMode==='signup'){const {data,error}=await sb.auth.signUp({email:mail,password:pw,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;
-      if(data.session)await enter(data.user);else $('#lOk').textContent='Fast geschafft: Bitte im E-Mail-Postfach auf den Bestätigungslink klicken.'}
-    else if(lMode==='forgot'){const {error}=await sb.auth.resetPasswordForEmail(mail,{redirectTo:location.origin+location.pathname});if(error)throw error;
-      $('#lOk').textContent='Wenn es zu dieser E-Mail ein Konto gibt, ist jetzt ein Link unterwegs. Bitte ins Postfach schauen.'}
-    else if(lMode==='newpw'){const {data,error}=await sb.auth.updateUser({password:pw});if(error)throw error;try{history.replaceState(null,'',location.pathname)}catch(x){}await enter(data.user);toast('Neues Passwort gespeichert')}
-  }catch(err){$('#lErr').textContent=deErr(String(err.message||err))}
-  finally{btn.disabled=false;if(btn.textContent==='Bitte warten …')btn.textContent=old}
+    if(lMode==='login')await auth.signInWithEmailAndPassword(mail,pw);
+    else if(lMode==='signup')await auth.createUserWithEmailAndPassword(mail,pw);
+    else{await auth.sendPasswordResetEmail(mail);$('#lOk').textContent='Wenn es zu dieser E-Mail ein Konto gibt, ist jetzt eine E-Mail unterwegs. Bitte auch im Spam-Ordner nachsehen.'}
+  }catch(err){$('#lErr').textContent=deErr(err)}
+  finally{btn.disabled=false;btn.textContent=old}
 });
-$('#logout').onclick=async()=>{if(dirty){await push();if(dirty&&!(await ask('Noch nicht gespeichert','Die letzten Änderungen sind noch nicht in der Cloud. Trotzdem abmelden?','Trotzdem abmelden')))return}
-  try{localStorage.removeItem(cacheKey())}catch(e){}await sb.auth.signOut();user=null;S=empty();showLogin()};
+$('#logout').onclick=async()=>{if(dirty){await push();if(dirty&&!(await ask('Noch nicht gespeichert','Die letzten Änderungen sind noch nicht online gespeichert. Trotzdem abmelden?','Trotzdem abmelden')))return}
+  try{localStorage.removeItem(cacheKey())}catch(e){}await auth.signOut()};
 
 async function enter(u){
-  if(user&&user.id===u.id&&!$('#app').hidden)return;
-  user=u;$('#login').hidden=true;$('#loading').hidden=false;
+  if(user&&user.uid===u.uid&&!$('#app').hidden)return;
+  user=u;$('#login').hidden=true;$('#loading').hidden=false;$('#loading').textContent='Daten werden geladen …';
   $('#acct').hidden=false;$('#logout').title='Angemeldet als '+(u.email||'');
   let d=null,offline=false;
   try{d=await pull()}catch(e){offline=true;d=readCache()}
   if(offline&&!d){$('#loading').textContent='Keine Verbindung zum Server. Bitte Internet prüfen und die Seite neu laden.';return}
-  if(d){S=d}else{S=sample();save()} // erstes Mal: Beispieldaten, danach leer starten möglich
+  if(d){S=d}else{S=sample();save()} // neues Konto: Beispieldaten, mit einem Klick entfernbar
   S.done=S.done||{};
   try{localStorage.setItem(cacheKey(),JSON.stringify(S))}catch(e){}
-  setSync(offline?'err':'ok');if(offline)warn('Gerade keine Verbindung – angezeigt wird der letzte Stand auf diesem Gerät. Änderungen werden gespeichert, sobald das Internet wieder da ist.');else warn('');
+  setSync(offline?'err':'ok');warn(offline?'Gerade keine Verbindung – angezeigt wird der letzte Stand auf diesem Gerät. Änderungen werden gespeichert, sobald das Internet wieder da ist.':'');
   showApp();
 }
-async function boot(){
-  if(!sb){ // ohne Konfiguration: lokaler Modus zum Testen
+function boot(){
+  if(!auth){ // ohne Konfiguration: lokaler Modus zum Testen
     try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
     if(!S||!Array.isArray(S.items))S=sample();S.done=S.done||{};save();
     warn(configured?'Die Login-Bibliothek konnte nicht geladen werden – bitte Internet prüfen.':'Noch kein Login eingerichtet (config.js). Die Daten bleiben nur in diesem Browser.');
     showApp();return}
-  const recovery=/type=recovery/.test(location.hash);
-  sb.auth.onAuthStateChange((ev,session)=>{
-    if(ev==='PASSWORD_RECOVERY')setTimeout(()=>showLogin('newpw'),0);
-    else if(ev==='SIGNED_OUT'){user=null;showLogin()}
-  });
-  const {data:{session}}=await sb.auth.getSession();
-  if(recovery&&session)return showLogin('newpw');
-  if(session)await enter(session.user);else showLogin();
+  $('#loading').hidden=false;
+  auth.onAuthStateChanged(u=>{if(u)enter(u);else{user=null;dirty=false;S=empty();showLogin()}});
 }
 boot();
 }
