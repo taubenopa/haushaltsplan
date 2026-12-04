@@ -1,14 +1,54 @@
 rules_version = '2';
-// Jede Person darf nur ihr eigenes Dokument plans/<ihre-uid> lesen und schreiben.
+// Haushaltsplan – Sicherheitsregeln
+// plans/{planId}: ein Plan. planId = Nutzer-ID des Besitzers.
+//   Lesen/Schreiben: Besitzer und Mitglieder. Eingeladene (bestätigte E-Mail) dürfen beitreten.
+// users/{uid}: merkt sich, welchen Plan jemand gerade nutzt (eigenen oder gemeinsamen).
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /plans/{uid} {
-      allow read, delete: if request.auth != null && request.auth.uid == uid;
-      allow create, update: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['json', 'updatedAt'])
-        && request.resource.data.json is string
-        && request.resource.data.json.size() < 900000;
+
+    function signedIn() { return request.auth != null; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function verified() { return request.auth.token.email_verified == true; }
+    function validPlan(d) {
+      return d.keys().hasOnly(['json', 'updatedAt', 'members', 'memberEmails', 'invites'])
+        && d.json is string && d.json.size() < 900000
+        && d.get('members', []) is list && d.get('members', []).size() <= 10
+        && d.get('memberEmails', []) is list && d.get('memberEmails', []).size() <= 10
+        && d.get('invites', []) is list && d.get('invites', []).size() <= 10;
     }
+
+    match /plans/{pid} {
+      function isOwner()   { return signedIn() && request.auth.uid == pid; }
+      function isMember()  { return signedIn() && request.auth.uid in resource.data.get('members', []); }
+      function isInvited() { return signedIn() && verified() && myEmail() in resource.data.get('invites', []); }
+      function changed()   { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+      allow get: if isOwner() || isMember() || isInvited();
+      allow list: if false;
+      allow create: if isOwner() && validPlan(request.resource.data)
+        && request.resource.data.get('members', [request.auth.uid]) == [request.auth.uid];
+      allow update: if validPlan(request.resource.data) && (
+          // Besitzer darf alles (auch einladen und Mitglieder entfernen)
+          isOwner()
+          // Mitglieder dürfen den Plan bearbeiten
+          || (isMember() && changed().hasOnly(['json', 'updatedAt']))
+          // Mitglieder dürfen austreten (nur sich selbst entfernen)
+          || (isMember() && changed().hasOnly(['members', 'memberEmails'])
+              && request.resource.data.members == resource.data.members.removeAll([request.auth.uid]))
+          // Eingeladene dürfen beitreten (nur sich selbst hinzufügen)
+          || (isInvited() && changed().hasOnly(['members', 'memberEmails', 'invites'])
+              && request.resource.data.members == resource.data.get('members', []).concat([request.auth.uid])
+              && request.resource.data.invites == resource.data.invites.removeAll([myEmail()]))
+        );
+      allow delete: if isOwner();
+    }
+
+    match /users/{uid} {
+      allow get, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['plan']) && request.resource.data.plan is string;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
